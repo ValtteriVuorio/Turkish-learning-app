@@ -1,8 +1,2 @@
-node_modules/
-android/
-www/
 __pycache__/
 *.py[cod]
-*.jks
-*.keystore
-local.properties

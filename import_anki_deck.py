@@ -5,11 +5,14 @@ import re
 import sqlite3
 import zipfile
 from collections import Counter, defaultdict
+from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
 
 DECK_NAME = "The_Delights_of_Learning_Turkish_Vocabulary__Sentences.apkg"
 MODEL_NAME = "The Delights of Learning Turkish"
+CLOZE_MODEL_NAME = "Turkish Cloze - Delights"
+CLOZE_PATTERN = re.compile(r"\{\{c\d+::(.*?)(?:::(.*?))?\}\}", re.DOTALL)
 AUDIO_PATTERN = re.compile(r"\[sound:([^\]]+)\]")
 TAG_PATTERN = re.compile(r"<[^>]+>")
 CATEGORY_RULES = [
@@ -63,8 +66,70 @@ PRECISE_CATEGORY_RULES = [
 ]
 
 
+CURATED_CATEGORIES = {
+    ("animals-plants", "Animals & plants"): "sinek|kanguru|timsah|yengeç|salyangoz|kaplumbağa|sürü|yarış atı|zürafa|yonca|sincap|leylek|ayçiçeği|konmak|dal",
+    ("food-meals", "Food & meals"): "jelatin|vejetaryen|viski|porsiyon|salam|hamsi|ızgara|uskumru|şiş|kalkan|dolma|bezelye|semizotu|patates tava|bulgur pilavı|döner kebap|karnabahar|mantı|şiş kebap|bamya|bonfile|pide|patlamış mısır|beslenme|nişasta|greyfurt|incir|avokado|ananas|kuş üzümü|kivi|dut|ahududu|kabak|kola|bisküvi|turşu|ketçap|hardal|somun|bira|şarap|maden suyu|yemek pişirmek|barbekü yapmak",
+    ("nature-weather", "Nature & weather"): "gök gürültüsü|tepe|dalga|galaksi|akıntı|atmosfer|kardan adam|sel|şelale|iklim|karasal iklim|Karadeniz|koru|parçalı bulutlu|sağanak yağışlı|güneşli|yağmurlu",
+    ("family-people", "Family & people"): "yavrum|nişan|yeğen|üvey anne|partner|arkadaş olmak|evlenmek|boşanmak|sarılmak|kucaklamak",
+    ("roles-professions", "Roles & professions"): "spiker|tercüman|gazeteci|grafiker|muhasebeci|fotoğrafçı|tezgâhtar|itfaiyeci|inşaatçı|kurucu|temizlikçi|barmen|astronot|resepsiyonist|kırtasiyeci|görevli|uzman|avukat|mimar|müdür|mühendis|postacı|satıcı|öğretmen|profesör|emlakçı|çiçekçi|kuaför|manav|mobilyacı|perdeci",
+    ("body-health", "Body & health"): "antibiyotik|göz kapağı|damar|kaş|alın|organ|göğüs|başparmak|topuk|çene|yanak|tedavi|mide bulantısı|ülser|kanser|kızamık|migren|kaşıntı|yaralı|yaralanmak|iyileşmek|nezle olmak|soğuk algınlığı|başı dönmek|diş fırçalamak|tırnak|muayene etmek",
+    ("clothes-care", "Clothes & personal care"): "küpe|takı|deodorant|blucin|şampuan|giyinmek|taramak|tarak|diş fırçası|birisinin yerinde olmak",
+    ("home-daily", "Home & daily life"): "jel|salon|kepenk|kurutucu|derin dondurucu|kova|fayans|sünger|paspas|çamaşır suyu|çamaşır deterjanı|tuvalet kâğıdı|kâğıt mendil|dekorasyon|kalorifer|yumuşatıcı|çamaşır yıkamak|tencere|tabla",
+    ("work-study", "Work & study"): "liste|reklam ajansı|reklam|kayıt|muhasebe|kontrat|işlem|üretmek|emekli olmak|eğitim|firma|randevu almak",
+    ("money-shopping", "Money & shopping"): "ürün|kupon|bahşiş|piyango|ikramiye|döviz|vergi|millî piyango|bahşiş vermek|sipariş|ısmarlamak",
+    ("places-travel", "Places & travel"): "kaza|vapur|yat|yaya|yer|yolcu|yolcu salonu|resepsiyon|güneybatı|kuzeybatı|güneydoğu|kuzeydoğu|peron|seyir|uçan daire|mavi yolculuk|gezmek|gezdirmek|yolcu etmek|ufuk|tekne|tekne gezisi|dolmuş|sefer|ülke|park|köşe|otogar|dosdoğru|gezmeye çıkmak|gezmeye gitmek",
+    ("places-countries", "Countries & regions"): "Ermenistan|Gürcistan|Karayip|Himalayalar|Çanakkale Boğazı|Türkiye|İrlanda|İskoçya|İsviçre|Kıbrıs|Portekiz|Yeni Zelanda|yüzölçümü",
+    ("objects-tools", "Objects & tools"): "hediye|makas|motor|zil|balta|vida|tornavida|kerpeten|kontrol kalemi|pense|salıncak|bilye|kızak|kalıp|karton|etiket|alkol|kibrit|çaydanlık|teapot|saat|kutu|ambalaj",
+    ("materials-colors", "Materials & colors"): "tekstil|odun|maden|kül|teneke|kimyasal|bordo|turuncu|atık|cam",
+    ("ideas-information", "Ideas & information"): "ruh|tahmin|taraf|tembellik|tasarım|defo|yardım|yemin|zan|af|ret|kahır|birlik|ahenk|form|kopya|kurtarma|pozisyon|düzey|ön yargı|sorumluluk|sınırlama|değer|kurtuluş|reform|yenilgi|zafer|şekil|izin|kural|hata|sorun|çözmek|karar vermek|teklif|teklif etmek|bozuk|bozulmak|hâl|yasak",
+    ("time-routine", "Time & routines"): "randevu|uyku|arife|saniye|bu sırada|bugünlerde|ne zaman|uyuyakalmak|uyuklamak|saat|zaman|bir zamanlar|bir kere|günün birinde|derken|gece yarısı",
+    ("arts-leisure", "Arts & free time"): "rol|el işleri|albüm|tavla|sergi|yarışma|kayak|fotoğraf|sinema|müzik|tiyatro|şarkı|eğlenmek|futbol|resim|espri|espri yapmak|şaka|şaka yapmak|ıslık|ıslık çalmak|seyretmek",
+    ("feelings-ideas", "Feelings & ideas"): "neşe|âşık olmak|af|kahır|zan|kıskanmak|affetmek|özlemek|paniğe kapılmak|telaşlanmak|somurtmak|güven|güvenmek|mutsuz|neşeli|umutlu|sinirli|hissetmek|duygu",
+    ("language-conversation", "Language & conversation"): "posta|soyadı|dedikodu|söylenti|alfabe|sayfa|not|sohbet etmek|söylenmek|anlaşılmak|cevap|cevaplamak|haber|yalan|gazete|masal|harf|görüşmek üzere|iyi akşamlar|iyi geceler|özür dilemek|kusura bakmamak|telefon etmek|postalamak|yayınlamak",
+    ("society-culture", "Society & culture"): "üye|melek|imparatorluk|lider|Medeni Kanun|İslam|devrim|devlet|hükümet|cumhuriyet|polis|jandarma|savaş|yasal|kanun|yasa|din|nüfus|kültür|tarihî|tarihî yer",
+    ("numbers-amounts", "Numbers & amounts"): "rakam|kilo|metre|santimetre|kilometre|ölçü|adet|avuç|tane|çok az|biraz|daha|ne kadar|toplam|ikişer",
+    ("useful-expressions", "Useful expressions"): "bile|-de|değil|filan|vs. / vesaire|herhangi bir|için|diye|bunun için|tabii|oldu|peki|boş ver|gibi|gerçekten mi?|bir şey değil|buyurun|ya!|hem de|yanı sıra|başka?|Medeni Kanun",
+    ("how-things-happen", "How, where & when"): "ön|beraber|birlikte|buralarda|genellikle|iyice|aniden|birdenbire|burada|çok|düzenli olarak|en azından|hâlâ|hep beraber|maalesef|mutlaka|nerede|orada|oralarda|pek|kısacası|dışarıda|geri|yürüyerek|çoktan|galiba|nihayet|sessizce|sonunda|aceleyle|kazara|bir türlü|ayrıca|daha şimdiden|en|hemen hemen|ötede|hemen|kesinlikle|nadiren|sıkıca|bence|böylece|bu arada|o zaman|örneğin|sizce|zaten|şöyle|hani|içeri|arada|aslında|belki|genelde|her yer|herhâlde|ileride|neden|niye|ortalama|sadece|sanki|tam|yakında|yakınlarda|dikkatlice|hep birlikte|oldukça|böyle|nasıl|öyle|tekrar|yalnızca|bari|yeniden|ileri",
+    ("actions-movement", "Actions & movement"): "kaçmak|kuyruk|şube|ditmek|eklemek|hazırlamak|kesmek|yanmak|açmak|asmak|atmak|batmak|itmek|kaldırmak|kapamak, kapatmak|kırmak|saklamak|terk etmek|yakmak|yerleşmek|yıkmak|soyulmak|sahip olmak|dönüştürmek|alışmak|ayrılmak|bitirmek|geçmek|gitmek|hatırlatmak|hazırlanmak|kurmak|var etmek|yapmak|gerektirmek|korumak|temsil etmek|aktarmak|değişmek|dikkat etmek|ilgilenmek|soymak|ayakta durmak|doldurmak|tamir etmek|dokunmak|yaklaşmak|ait olmak|atlamak|başlamak|çalmak|dökmek|düşürmek|getirmek|kullanmak|ödünç vermek|taşımak|uyandırmak|var olmak|vermek|yapışmak|yapıştırmak|yok olmak|yollamak|koymak|işlemek|sınırlamak|dönmek|sağlamak|sapmak|söndürmek|zarar vermek|sonuçlanmak|aşağı düşmek|düşmek|tırmanmak|toplamak|uçmak|yetişmek|tükenmek|meydana gelmek|kurtulmak|göstermek|seçmek|sona ermek|değmek|denemek|gerçekleşmek|uğraşmak|ilerletmek|zorlaştırmak|girmek|oturmak|devam etmek|kaymak|tutmak|vurmak|çarpışmak|kapanmak|götürmek|oluşmak|olmak|uygulamak",
+}
+CATEGORY_OVERRIDES = {
+    term: category
+    for category, terms in CURATED_CATEGORIES.items()
+    for term in terms.split("|")
+}
+CATEGORY_OVERRIDES.update({
+    "yalancı": ("family-people", "Family & people"),
+    "ziyaret": ("places-travel", "Places & travel"),
+    "servis": ("work-study", "Work & study"),
+    "ıspanak": ("food-meals", "Food & meals"),
+    "bar": ("food-meals", "Food & meals"),
+    "geri dönüşüm": ("nature-weather", "Nature & weather"),
+    "kuyruk": ("animals-plants", "Animals & plants"),
+    "şube": ("work-study", "Work & study"),
+    "Medeni Kanun": ("society-culture", "Society & culture"),
+    **dict.fromkeys("esmer|uzun|yüksek|ince|kısa|hafif|perişan|bozuk|küçük|genç|yeni|özel|sert|karşı".split("|"), ("describing-things", "Describing people & things")),
+    **dict.fromkeys("aşağı yukarı|gene|yine|niçin|önce|taraf|geri|ön".split("|"), ("how-things-happen", "How, where & when")),
+    **dict.fromkeys("çok daha fazla|saymak".split("|"), ("numbers-amounts", "Numbers & amounts")),
+    **dict.fromkeys("bekâr|görüşmek|tanışmak|rastlamak|Fransız|Alman|hırsız".split("|"), ("family-people", "Family & people")),
+    **dict.fromkeys("benimki|hangisi|öbürü|onlar|birisinin yerinde olmak".split("|"), ("useful-expressions", "Useful expressions")),
+    **dict.fromkeys("bir an önce|bir daha|sıra beklemek".split("|"), ("time-routine", "Time & routines")),
+    **dict.fromkeys("ısı|sıcak|sıcaklık|evren".split("|"), ("nature-weather", "Nature & weather")),
+    **dict.fromkeys("adım|teslim etmek|fırçalamak|karşı çıkmak|bozulmak|bakmak".split("|"), ("actions-movement", "Actions & movement")),
+    **dict.fromkeys("sağ|binmek|yer ayırtmak|mekân".split("|"), ("places-travel", "Places & travel")),
+    **dict.fromkeys("aramak|rica etmek".split("|"), ("language-conversation", "Language & conversation")),
+    **dict.fromkeys("müsaade etmek|hak".split("|"), ("ideas-information", "Ideas & information")),
+    **dict.fromkeys("ikram etmek|çıtır çıtır".split("|"), ("food-meals", "Food & meals")),
+    **dict.fromkeys("kürek çekmek|yarış".split("|"), ("arts-leisure", "Arts & free time")),
+    "ütülemek": ("home-daily", "Home & daily life"),
+})
+
+
 def categorize(record):
+    if record["turkish"] in CATEGORY_OVERRIDES:
+        return CATEGORY_OVERRIDES[record["turkish"]]
     searchable = " ".join((record["english"], record["partOfSpeech"])).lower()
+    if re.search(r"\bfall in love\b", searchable):
+        return "feelings-ideas", "Feelings & ideas"
     for category_id, title, pattern in PRECISE_CATEGORY_RULES:
         if pattern.search(searchable):
             return category_id, title
@@ -73,27 +138,17 @@ def categorize(record):
             return category_id, title
 
     part_of_speech = record["partOfSpeech"].lower()
-    if "verb" in part_of_speech and record["sentenceEnglish"]:
-        example = record["sentenceEnglish"].lower()
-        for category_id, title, pattern in PRECISE_CATEGORY_RULES:
-            if pattern.search(example):
-                return category_id, title
     if "proper noun" in part_of_speech:
         return "names-places", "Names & places"
     if "numeral" in part_of_speech:
         return "numbers-amounts", "Numbers & amounts"
-    if "verb" in part_of_speech and record["sentenceEnglish"]:
-        example = record["sentenceEnglish"].lower()
-        for category_id, title, pattern in CATEGORY_RULES:
-            if pattern.search(example):
-                return category_id, title
     if "adjective" in part_of_speech:
         return "describing-things", "Describing people & things"
     if "verb" in part_of_speech:
         return "actions-movement", "Actions & movement"
     if "adverb" in part_of_speech:
         return "how-things-happen", "How things happen"
-    if any(kind in part_of_speech for kind in ("pronoun", "conjunction", "postposition", "interjection", "phrase")):
+    if any(kind in part_of_speech for kind in ("pronoun", "conjunction", "postposition", "interjection", "phrase", "particle", "suffix", "determiner", "discourse marker")):
         return "useful-expressions", "Useful expressions"
     return "everyday-words", "Everyday words"
 
@@ -105,8 +160,69 @@ def plain_text(value):
     return re.sub(r"\s+", " ", value).strip()
 
 
+class ConjugationParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows = []
+        self.row = None
+        self.cell = None
+        self.caption = ""
+        self.in_caption = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.row = []
+        elif tag in {"td", "th"} and self.row is not None:
+            attributes = dict(attrs)
+            self.cell = {"text": "", "header": tag == "th"}
+            for name in ("colspan", "rowspan"):
+                value = attributes.get(name) or ""
+                if value.isdigit() and 1 < int(value) <= 20:
+                    self.cell[name] = int(value)
+        elif tag == "caption":
+            self.in_caption = True
+        elif tag == "br" and self.cell is not None:
+            self.cell["text"] += "\n"
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell["text"] += data
+        elif self.in_caption:
+            self.caption += data
+
+    def handle_endtag(self, tag):
+        if tag in {"td", "th"} and self.cell is not None and self.row is not None:
+            self.cell["text"] = self.cell["text"].strip()
+            self.row.append(self.cell)
+            self.cell = None
+        elif tag == "tr" and self.row is not None:
+            if self.row:
+                self.rows.append(self.row)
+            self.row = None
+        elif tag == "caption":
+            self.in_caption = False
+
+
+def parse_conjugations(value):
+    parser = ConjugationParser()
+    parser.feed(value)
+    return {"caption": parser.caption.strip(), "rows": parser.rows, "text": "" if parser.rows else plain_text(value)}
+
+
 def audio_files(value):
     return AUDIO_PATTERN.findall(value)
+
+
+def parse_cloze(value):
+    matches = list(CLOZE_PATTERN.finditer(value))
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    answer = plain_text(match.group(1))
+    prompt = plain_text(value[:match.start()] + "___" + value[match.end():])
+    if not answer or not prompt:
+        return None
+    return {"prompt": prompt, "answer": answer}
 
 
 def safe_filename(value):
@@ -136,6 +252,7 @@ def extract_deck(deck_path, output_dir):
             "Example Sentence (Turkish)",
             "Example Sentence Translation (English)",
             "Example Sentence Literal Translation (English)",
+            "Conjugations",
             "Part of Speech",
             "Word Audio",
             "Sentence Audio",
@@ -151,6 +268,7 @@ def extract_deck(deck_path, output_dir):
             member_by_filename.setdefault(safe_filename(filename), member_name)
 
         grouped_notes = defaultdict(list)
+        records_by_word = defaultdict(list)
         needed_audio = set()
         query = "SELECT id, flds FROM notes WHERE mid = ? ORDER BY id"
         for note_id, field_data in cursor.execute(query, (model_id,)):
@@ -168,6 +286,7 @@ def extract_deck(deck_path, output_dir):
                 "turkish": plain_text(value("Front")),
                 "english": plain_text(value("Back")),
                 "partOfSpeech": plain_text(value("Part of Speech")),
+                "conjugations": parse_conjugations(value("Conjugations")),
                 "wordAudio": word_audio,
                 "sentenceTurkish": plain_text(value("Example Sentence (Turkish)")),
                 "sentenceEnglish": plain_text(value("Example Sentence Translation (English)")),
@@ -179,6 +298,28 @@ def extract_deck(deck_path, output_dir):
             record["categoryId"] = category_id
             record["categoryTitle"] = category_title
             grouped_notes[(category_id, category_title)].append(record)
+            records_by_word[record["turkish"].casefold()].append(record)
+
+        cloze_model = next(((int(key), value) for key, value in models.items() if value["name"] == CLOZE_MODEL_NAME), None)
+        if cloze_model:
+            cloze_model_id, cloze_definition = cloze_model
+            cloze_fields = {field["name"]: index for index, field in enumerate(cloze_definition["flds"])}
+            required_cloze_fields = {"Target Word", "Cloze Sentence", "English Translation"}
+            if required_cloze_fields - cloze_fields.keys():
+                raise ValueError("The Anki cloze model is missing expected fields")
+            for field_data, in cursor.execute("SELECT flds FROM notes WHERE mid = ? ORDER BY id", (cloze_model_id,)):
+                fields = field_data.split("\x1f")
+                if len(fields) <= max(cloze_fields[name] for name in required_cloze_fields):
+                    continue
+                target = plain_text(fields[cloze_fields["Target Word"]])
+                candidates = records_by_word.get(target.casefold(), [])
+                if len(candidates) > 1:
+                    candidates = [record for record in candidates if record["turkish"] == target]
+                cloze = parse_cloze(fields[cloze_fields["Cloze Sentence"]])
+                if len(candidates) != 1 or not cloze or "cloze" in candidates[0]:
+                    continue
+                cloze["english"] = plain_text(fields[cloze_fields["English Translation"]])
+                candidates[0]["cloze"] = cloze
 
         media_dir = output_dir / "media"
         media_dir.mkdir(parents=True, exist_ok=True)
@@ -204,8 +345,10 @@ def extract_deck(deck_path, output_dir):
                         "turkish": record["turkish"],
                         "english": record["english"],
                         "partOfSpeech": record["partOfSpeech"],
+                        "conjugations": record["conjugations"],
                         "sourceUnit": record["sourceUnit"],
                         "audio": [f"media/{name}" for name in record["wordAudio"]],
+                        **({"cloze": record["cloze"]} if "cloze" in record else {}),
                     })
                 if record["sentenceTurkish"] and record["sentenceEnglish"]:
                     sentences.append({
