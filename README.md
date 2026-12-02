@@ -8,7 +8,7 @@ Turkish Steps is a static web app. No app dependencies need to be installed. Ope
 2. Run:
 
 	```bash
-	python3 -m http.server 8000 --directory /home/valtteri/Documents/turkish-learning-prototype
+	python3 -m http.server 8000 --directory /home/valtteri/Documents/turkish-learning-prototype/Turkish-learning-app
 	```
 
 3. Keep the terminal open, then open [http://localhost:8000](http://localhost:8000) in Firefox.
@@ -54,21 +54,9 @@ The Capacitor wrapper packages the app and audio locally; it does not host a web
 
 The project includes a workflow at `.github/workflows/build-android.yml`. It builds a debug APK on pushes to `main` and can also be started manually. It does not publish or host a website. APK compilation runs Gradle directly on GitHub's Ubuntu 24.04 runner; no third-party APK-builder action is used.
 
-1. Create an empty **private** repository on GitHub. Do not initialize it with a README or license.
-2. In the VS Code terminal, connect this folder to it. Replace the example remote with your repository URL:
-
-	```bash
-	cd /home/valtteri/Documents/turkish-learning-prototype
-	git init -b main
-	git add .
-	git commit -m "Initial Turkish Steps app"
-	git remote add origin https://github.com/YOUR-NAME/YOUR-REPOSITORY.git
-	git push -u origin main
-	```
-
-	The `.gitignore` excludes the original Anki package and generated Android files; commit `units.js` and the `media/` folder because the build needs them.
-3. In the repository on GitHub, open **Actions**, choose **Build Android APK**, then select **Run workflow**. Future pushes to `main` also build an APK.
-4. When the run finishes, download the `turkish-steps-debug-apk` artifact from the run summary.
-5. Extract `app-debug.apk`, transfer it to your Android phone, and open it to install. Android may ask you to allow installs from that file manager.
+1. Commit and push `.github/workflows/build-android.yml`, `units.js`, and `media/` to the repository's `main` branch. The `.gitignore` excludes generated Android files and local build artifacts.
+2. In the repository on GitHub, open **Actions**, choose **Build Android APK**, then select **Run workflow**. Future pushes to `main` also build an APK.
+3. When the run finishes, download the `turkish-steps-debug-apk` artifact from the run summary.
+4. Extract `app-debug.apk`, transfer it to your Android phone, and open it to install. Android may ask you to allow installs from that file manager.
 
 This is a debug APK for personal testing, not a Play Store release. No signing secrets are needed. Keep the repository private unless you confirm the Anki deck's audio/content redistribution rights.
